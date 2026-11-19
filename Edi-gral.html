@@ -4309,7 +4309,7 @@ function validarDDJJ(ddjj) {
   // Y que no haya partes "a medias" (con algunos campos pero faltando otros)
   const validarPartes = (prefijo, label) => {
     let cantCompletos = 0;
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= MAX_PARTES; i++) {
       const tipo = ddjj[`${prefijo}${i}_tipo_doc`];
       const num = ddjj[`${prefijo}${i}_num_doc`];
       const sexo = ddjj[`${prefijo}${i}_sexo`];
@@ -4339,7 +4339,7 @@ function leerDDJJ() {
     const out = {};
     document.querySelectorAll(`#${selector} .ddjj-parte`).forEach((row, i) => {
       const n = i + 1;
-      if (n > 4) return;
+      if (n > MAX_PARTES) return;
       out[`${prefijo}${n}_tipo_doc`] = row.querySelector('.parte-tipo')?.value || null;
       out[`${prefijo}${n}_num_doc`] = row.querySelector('.parte-num')?.value.trim() || null;
       out[`${prefijo}${n}_sexo`] = row.querySelector('.parte-sexo')?.value || null;
@@ -4365,10 +4365,26 @@ function leerDDJJ() {
   };
 }
 
+// Cuántas partes admite una DDJJ por lado (compradores y vendedores).
+//
+// Estaba escrito a mano en seis lugares distintos —el formulario, el
+// validador, el guardado, la pantalla de ver/corregir y las dos vueltas
+// del Excel— así que ampliar de 4 a 5 significaba encontrarlos todos y
+// que uno quedara atrás en silencio. Ahora el número vive acá.
+//
+// Se fue a 8 y no a 5: cada ampliación cuesta una migración en la base y
+// un cambio en el bot, y la próxima venta con 6 titulares llega igual. Las
+// columnas de más quedan vacías y no molestan a nadie.
+//
+// OJO: este número tiene que coincidir con MAX_PARTES de sellos_bot.py. Si
+// la app guarda más partes de las que el bot lee, la DDJJ se presenta con
+// menos titulares y nadie se entera.
+const MAX_PARTES = 8;
+
 function addParteRow(contenedorId, datos = {}) {
   const cont = $('#' + contenedorId);
-  if (cont.querySelectorAll('.ddjj-parte').length >= 4) {
-    toast('Máximo 4 partes', 'warn');
+  if (cont.querySelectorAll('.ddjj-parte').length >= MAX_PARTES) {
+    toast(`Máximo ${MAX_PARTES} partes por lado`, 'warn');
     return;
   }
   const div = document.createElement('div');
@@ -5185,6 +5201,24 @@ function bPuedeEditar(b) {
   return state.profile?.rol === 'admin' || (b.rentas_estado || 'no') === 'no';
 }
 
+// Cuántas filas mostrar de entrada: las cargadas más una libre, y nunca
+// menos de cuatro, que es lo que se veía antes de ampliar el tope.
+function filasParteDDJJ(b, prefijo) {
+  let ultima = 0;
+  for (let i = 1; i <= MAX_PARTES; i++) if (b[`${prefijo}${i}_nombre`]) ultima = i;
+  return Math.min(MAX_PARTES, Math.max(4, ultima + 1));
+}
+
+// Agrega una fila sin volver a dibujar el modal: redibujarlo perdería lo
+// que se esté escribiendo en las otras.
+window.vdAgregarParte = function(prefijo) {
+  const cont = $(`#vd-filas-${prefijo}`);
+  if (!cont) return;
+  const n = cont.querySelectorAll('.ddjj-parte').length;
+  if (n >= MAX_PARTES) { toast(`Máximo ${MAX_PARTES} por lado`, 'warn'); return; }
+  cont.insertAdjacentHTML('beforeend', filaParteDDJJ({}, prefijo, n + 1, true));
+};
+
 function filaParteDDJJ(b, prefijo, i, editable) {
   const v = c => b[`${prefijo}${i}_${c}`] || '';
   const dis = editable ? '' : 'disabled';
@@ -5277,14 +5311,22 @@ window.verDatosBoleto = function(id) {
             style="margin-top:6px;display:${respActual ? 'none' : 'block'}" ${editable ? '' : 'disabled'}></div>
       </div>
 
-      <div class="ddjj-bloque" style="margin-top:4px">
-        <div class="ddjj-bloque-head"><b>${b.tipo_contrato === '1161' ? 'Cesionarios' : 'Compradores'}</b></div>
-        ${[1, 2, 3, 4].map(i => filaParteDDJJ(b, 'c', i, editable)).join('')}
-      </div>
-      <div class="ddjj-bloque" style="margin-top:10px">
-        <div class="ddjj-bloque-head"><b>${b.tipo_contrato === '1161' ? 'Cedentes' : 'Vendedores'}</b></div>
-        ${[1, 2, 3, 4].map(i => filaParteDDJJ(b, 'v', i, editable)).join('')}
-      </div>
+      ${['c', 'v'].map(pre => `
+      <div class="ddjj-bloque" style="margin-top:${pre === 'c' ? 4 : 10}px">
+        <div class="ddjj-bloque-head" style="display:flex;justify-content:space-between;align-items:center">
+          <b>${b.tipo_contrato === '1161'
+                ? (pre === 'c' ? 'Cesionarios' : 'Cedentes')
+                : (pre === 'c' ? 'Compradores' : 'Vendedores')}</b>
+          ${editable ? `<button type="button" class="btn ghost sm"
+            onclick="vdAgregarParte('${pre}')">+ Agregar</button>` : ''}
+        </div>
+        <div id="vd-filas-${pre}">${
+          // Se dibujan las que tienen datos más una libre, nunca menos de 4.
+          // Con ${MAX_PARTES} fijas serían ${MAX_PARTES * 2} filas vacías para
+          // una venta que casi siempre tiene dos partes.
+          Array.from({ length: filasParteDDJJ(b, pre) }, (_, k) =>
+            filaParteDDJJ(b, pre, k + 1, editable)).join('')}</div>
+      </div>`).join('')}
       <p class="hint" style="margin-top:8px">Dejá en blanco las filas que no uses. DNI de 6 a 8 dígitos, CUIT de 11.</p>
     </div>
     <div class="modal-foot">
@@ -5421,7 +5463,14 @@ window.guardarDatosBoleto = async function(id) {
     })(),
   };
   ['c', 'v'].forEach(p => {
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= MAX_PARTES; i++) {
+      // Las filas que no se dibujaron se guardan vacías, para que borrar
+      // una parte de verdad limpie la columna en vez de dejarla colgada.
+      if (!$(`#vd-${p}${i}-tipo_doc`)) {
+        payload[`${p}${i}_tipo_doc`] = null; payload[`${p}${i}_num_doc`] = null;
+        payload[`${p}${i}_sexo`]     = null; payload[`${p}${i}_nombre`]  = null;
+        continue;
+      }
       payload[`${p}${i}_tipo_doc`] = $(`#vd-${p}${i}-tipo_doc`).value || null;
       payload[`${p}${i}_num_doc`]  = $(`#vd-${p}${i}-num_doc`).value.trim() || null;
       payload[`${p}${i}_sexo`]     = $(`#vd-${p}${i}-sexo`).value || null;
@@ -6008,13 +6057,13 @@ function exportarExcelDDJJ(boletos, sufijoArchivo = '', mensajeToast = null) {
   const headerGen = ['Fecha Boleto\n(DD/MM/AAAA)', 'Tipo Contrato\n(1045/1161)', 'N° Cuenta\n(12 dígitos)', 'Importe ($)', 'Mail responsable'];
   const headerParte = ['Tipo Doc\n(DNI/CUIT)', 'N° Documento', 'Sexo\n(M/F/J)', 'Apellido y Nombre\n/ Razón Social', 'Rol'];
   const headerRow = [...headerGen];
-  for (let i = 0; i < 4; i++) headerRow.push(...headerParte);
-  for (let i = 0; i < 4; i++) headerRow.push(...headerParte);
+  for (let i = 0; i < MAX_PARTES; i++) headerRow.push(...headerParte);
+  for (let i = 0; i < MAX_PARTES; i++) headerRow.push(...headerParte);
 
   // Fila 2: categorías
   const catRow = ['DATOS GENERALES','','','',''];
-  for (let i = 1; i <= 4; i++) catRow.push(`COMPRADOR ${i}`,'','','','');
-  for (let i = 1; i <= 4; i++) catRow.push(`VENDEDOR ${i}`,'','','','');
+  for (let i = 1; i <= MAX_PARTES; i++) catRow.push(`COMPRADOR ${i}`,'','','','');
+  for (let i = 1; i <= MAX_PARTES; i++) catRow.push(`VENDEDOR ${i}`,'','','','');
 
   // Filas de datos — RESPETANDO LOS TIPOS EXACTOS del template
   const numOrStr = (v) => {
@@ -6033,7 +6082,7 @@ function exportarExcelDDJJ(boletos, sufijoArchivo = '', mensajeToast = null) {
       importe,
       b.mail_responsable || ''
     ];
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= MAX_PARTES; i++) {
       const nombre = b[`c${i}_nombre`];
       if (nombre) {
         row.push(b[`c${i}_tipo_doc`]||'', numOrStr(b[`c${i}_num_doc`]), b[`c${i}_sexo`]||'', nombre, 'comprador');
@@ -6041,7 +6090,7 @@ function exportarExcelDDJJ(boletos, sufijoArchivo = '', mensajeToast = null) {
         row.push('','','','','');
       }
     }
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= MAX_PARTES; i++) {
       const nombre = b[`v${i}_nombre`];
       if (nombre) {
         row.push(b[`v${i}_tipo_doc`]||'', numOrStr(b[`v${i}_num_doc`]), b[`v${i}_sexo`]||'', nombre, 'vendedor');
