@@ -504,6 +504,13 @@ select.en-moneda,.field select.en-moneda{border-left:4px solid var(--mon)}
 .muted{color:var(--ink-3)}
 .right{text-align:right}
 .mono{font-family:ui-monospace,SFMono-Regular,monospace}
+/* Ya se le generó el mail de este mes. Verde, chico y clickeable para
+   sacarlo: la marca dice que el archivo se armó, no que el correo llegó. */
+.pt-env{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;
+  background:var(--ok-soft);color:var(--ok);font-size:.8rem;cursor:pointer;line-height:1}
+.pt-env:hover{background:var(--err-soft);color:var(--err)}
+.pt-env.no{background:none;color:var(--ink-3);cursor:default;font-weight:700}
+.pt-env.no:hover{background:none;color:var(--ink-3)}
 .divider{height:1px;background:var(--line);margin:14px 0}
 .kbd{display:inline-block;padding:2px 6px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;font-family:ui-monospace,monospace;font-size:.78rem}
 hr{border:none;border-top:1px solid var(--line);margin:18px 0}
@@ -2247,6 +2254,11 @@ details[open] .ident-toggle{transform:rotate(180deg)}
             <option value="impagos">Sin cobrar</option>
             <option value="pagados">Cobrados</option>
           </select></div>
+          <div class="field" style="max-width:150px"><label>Mail del mes</label><select id="pt-mail-f">
+            <option value="">Todos</option>
+            <option value="sin">Sin enviar</option>
+            <option value="con">Ya enviados</option>
+          </select></div>
         </div>
         <div class="hint" id="pt-icc-info" style="margin-top:4px"></div>
       </div>
@@ -2258,12 +2270,26 @@ details[open] .ident-toggle{transform:rotate(180deg)}
             <button class="btn ghost sm" id="pt-excel">↓ Excel</button>
           </div>
         </div>
+        <!-- Aparece sólo con algo tildado: si no, es una barra vacía
+             ocupando lugar arriba de la tabla todo el día. -->
+        <div id="pt-sel-bar" class="card" style="display:none;padding:8px 12px;margin-bottom:10px;
+             background:var(--accent-soft);border-color:var(--accent);align-items:center;gap:10px;flex-wrap:wrap">
+          <b id="pt-sel-txt" style="font-size:.85rem"></b>
+          <button class="btn accent sm" id="pt-sel-enviar">✉ Generar los mails</button>
+          <span style="flex:1"></span>
+          <span id="pt-sel-aviso" class="sub" style="color:var(--warn)"></span>
+          <button class="btn ghost sm" id="pt-sel-limpiar">× Quitar selección</button>
+        </div>
         <div class="tbl-wrap"><table class="tbl" id="pt-tabla">
           <thead><tr>
+            <th style="width:28px"><input type="checkbox" id="pt-chk-todos"
+                title="Seleccionar los de esta pantalla que tengan mail"></th>
             <th>Cliente</th><th>Propietario</th><th>Inmueble</th>
             <th class="num">Monto base</th><th>Base</th><th class="num">Actualizado</th>
             <th class="num">Diferencia</th>
-            <th class="num">Cuotas</th><th>Cuenta</th><th style="text-align:center">Cobrado</th><th class="actions"></th>
+            <th class="num">Cuotas</th><th>Cuenta</th>
+            <th style="text-align:center">Mail</th>
+            <th style="text-align:center">Cobrado</th><th class="actions"></th>
           </tr></thead>
           <tbody></tbody>
         </table></div>
@@ -3237,7 +3263,7 @@ async function afterLogin() {
     loadIcc(), loadAlicuotas(), loadBoletos(), loadPosesiones(),
     loadCesiones(), loadCuentas(), loadCotizaciones(), loadGastosConceptos(),
     loadTareas(), loadTareasBaja(), loadResponsables(), loadTransferencias(), loadEmprendimientos(), loadIdentificadores(), loadCuentasRentas(), loadResponsablesSellos(), loadInstructivos(), loadRetiros(), loadRetirosPersonas(), loadBiblioteca(), loadBibAsignaciones(), loadCocheras(),
-    loadBancosCuentas(), loadTransferenciasBanco(), loadArchivoMeses(), loadConfig(), loadCotizacionesUvi(), loadCotizacionesBna(), loadIdentEmpr(), loadFinalizadas(), loadBadlar(), loadDeudaCalculos(), loadPapeles(), loadPapelesPagos(), loadIccEnviadas(), loadSpeeches(), loadMailReglas(), loadSugerencias(), loadSeguimiento(), loadSimTasas(),
+    loadBancosCuentas(), loadTransferenciasBanco(), loadArchivoMeses(), loadConfig(), loadCotizacionesUvi(), loadCotizacionesBna(), loadIdentEmpr(), loadFinalizadas(), loadBadlar(), loadDeudaCalculos(), loadPapeles(), loadPapelesPagos(), loadPapelesMails(), loadIccEnviadas(), loadSpeeches(), loadMailReglas(), loadSugerencias(), loadSeguimiento(), loadSimTasas(),
     loadFeriados(new Date().getFullYear()),
     loadFeriados(new Date().getFullYear() + 1),
   ]);
@@ -13073,6 +13099,7 @@ function papelesFiltrados() {
   const q = ($('#pt-buscar')?.value || '').toLowerCase().trim();
   const est = $('#pt-estado')?.value ?? 'activos';
   const cobro = $('#pt-cobro')?.value || '';
+  const fmail = $('#pt-mail-f')?.value || '';
   const { mes, anio } = ptMesDestino();
   return (state.papeles || []).filter(p => {
     // Los cancelados tienen su propia lista abajo
@@ -13083,6 +13110,8 @@ function papelesFiltrados() {
     if (est === 'inactivos' && p.activo) return false;
     if (cobro === 'pagados' && !pagoDe(p.id, mes, anio)) return false;
     if (cobro === 'impagos' && pagoDe(p.id, mes, anio)) return false;
+    if (fmail === 'con' && !mailDe(p.id, mes, anio)) return false;
+    if (fmail === 'sin' && mailDe(p.id, mes, anio)) return false;
     if (q && !`${p.cliente} ${p.propietario} ${p.inmueble}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -13128,13 +13157,14 @@ function renderPapeles() {
       : (totales.total > 0.005 ? ' · <b style="color:var(--ok)">todo cobrado</b>' : '')) +
     (totales.sinIcc ? ` · <span style="color:var(--warn)">${totales.sinIcc} sin ICC base</span>` : '');
 
+  renderPtSel();
   renderPapelesMora();
   renderPapelesFuturos();
   renderPapelesCancelados();
 
   const tb = $('#pt-tabla tbody');
   if (!filt.length) {
-    tb.innerHTML = `<tr><td colspan="11" class="empty">${
+    tb.innerHTML = `<tr><td colspan="13" class="empty">${
       papelesCancelados().length ? 'No queda nadie con cuotas pendientes' : 'Sin clientes cargados'
     }</td></tr>`;
     return;
@@ -13151,7 +13181,12 @@ function renderPapeles() {
     const pago = pagoDe(p.id, mes, anio);
     // El cobrado se pinta suave para poder recorrer la lista y ver qué falta
     const fondo = pago ? 'background:#f0fdf4;' : '';
+    const env = mailDe(p.id, mes, anio);
+    const tieneMail = (p.emails || '').includes('@');
     return `<tr style="${fondo}${p.activo ? '' : 'opacity:.55'}">
+      <td>${tieneMail
+        ? `<input type="checkbox" class="pt-chk" data-id="${p.id}" ${_ptSel.has(p.id) ? 'checked' : ''}>`
+        : '<span class="muted" title="Sin mail cargado">·</span>'}</td>
       <td class="mono">${esc(p.cliente)}</td>
       <td>${esc(p.propietario)}
         <div class="muted" style="font-size:.75rem">${mails.length ? esc(mails.join(', ')) : '<span style="color:var(--warn)">sin mail</span>'}</div></td>
@@ -13167,6 +13202,11 @@ function renderPapeles() {
         ? `<span class="badge ${p.cuotas_restantes === 0 ? 'err' : pocas ? 'warn' : 'muted'}">${p.cuotas_restantes}</span>`
         : '<span class="muted">—</span>'}</td>
       <td style="font-size:.8rem">${cta ? `${esc(cta.banco)}${cta.comprobante_path ? '' : ' <span class="badge warn" style="font-size:.62rem">sin PDF</span>'}` : '<span style="color:var(--warn)">sin cuenta</span>'}</td>
+      <td style="text-align:center">${env
+        ? `<span class="pt-env" onclick="ptMarcarMail('${p.id}', false)"
+             title="Mail de ${MESES[mes - 1]} ${anio} generado el ${fmtFechaHora(env.enviado_at)} · tocá para desmarcarlo">✉</span>`
+        : (tieneMail ? '<span class="pt-env no" title="Todavía no se le generó el mail de este mes">·</span>'
+                     : '<span class="muted" title="Sin mail cargado">—</span>')}</td>
       <td style="text-align:center">
         <input type="checkbox" class="chk-cobro" ${pago ? 'checked' : ''}
                onchange="ptTogglePago('${p.id}')"
@@ -13251,7 +13291,11 @@ function papelesEnMora() {
                  || deuda(b.impagos) - deuda(a.impagos));
 }
 
-const deuda = impagos => impagos.reduce((a, m) => a + (m.monto || 0), 0);
+// Declaración y no const: papelesEnMora() la usa unas líneas MÁS ARRIBA y
+// con const eso funciona sólo porque la función corre después de que el
+// script terminó de cargar. El día que algo la llame durante la carga,
+// pantalla en blanco. Así se iza y el orden deja de importar.
+function deuda(impagos) { return impagos.reduce((a, m) => a + (m.monto || 0), 0); }
 
 // La frase, escrita como se dice. "Debe 1 cuotas: Octubre 2026" no se le
 // dice a nadie, y es lo que hay que leer al levantar el teléfono.
@@ -13480,7 +13524,7 @@ window.ptTogglePago = async function(id, mesForzado, anioForzado) {
           (tieneCuotas ? (restan === 0 ? ' · era la última cuota' : ` · quedan ${restan}`) : ''),
           restan === 0 && tieneCuotas ? 'warn' : 'ok');
   }
-  await loadPapeles(); await loadPapelesPagos(); renderPapeles();
+  await loadPapeles(); await loadPapelesPagos(); await loadPapelesMails(); renderPapeles();
   // Si se marcó desde el extracto, esa pantalla también tiene que reflejarlo.
   // El flotante lo repinta su propio botón, que sabe en qué fila está.
   if (mesForzado) renderTransfBanco();
@@ -13813,6 +13857,139 @@ async function armarEml(p, mes, anio, monto, cuenta) {
   return { eml: emlDesde(para, asunto, cuerpo, adjunto), asunto, cuerpo, para, conAdjunto: !!adjunto };
 }
 
+// ---------- Mails masivos y registro de a quién ya se le mandó ----------
+//
+// Antes había que abrir cliente por cliente. Con treinta eso son treinta
+// ventanas, y a mitad de camino no hay forma de saber a quién ya le tocó:
+// o se manda dos veces o se saltea uno.
+//
+// Lo que queda registrado es que el .eml SE GENERÓ, no que el correo se
+// entregó: el botón de Enviar lo apretás vos en Outlook. Por eso la marca
+// se saca con un clic.
+const _ptSel = new Set();
+
+function mailDe(papelId, mes, anio) {
+  return (state.papelesMails || []).find(
+    m => m.papel_id === papelId && m.mes === mes && m.anio === anio);
+}
+
+async function loadPapelesMails() {
+  const { data, error } = await sb.from('papeles_mails').select('*');
+  if (error) { state.papelesMails = []; return; }
+  state.papelesMails = data || [];
+}
+
+// Registra (o borra) la marca de un mes. Se usa igual desde el masivo y
+// desde el botón de una sola fila.
+window.ptMarcarMail = async function(ids, enviado = true) {
+  const lista = Array.isArray(ids) ? ids : [ids];
+  if (!lista.length) return 0;
+  const { mes, anio } = ptMesDestino();
+
+  if (enviado) {
+    const nuevos = lista.filter(id => !mailDe(id, mes, anio))
+                        .map(id => ({ papel_id: id, mes, anio }));
+    if (!nuevos.length) return 0;
+    // .select() encadenado: si RLS filtra el insert no da error, afecta
+    // cero filas, y la pantalla cantaría "listo" sin haber guardado nada.
+    const { data, error } = await sb.from('papeles_mails').insert(nuevos).select('id, papel_id, mes, anio, enviado_at');
+    if (error) { toast('No se pudo registrar el envío: ' + mensajeError(error), 'err'); return 0; }
+    if (!data || !data.length) { toast('No se pudo registrar el envío: sin permiso', 'err'); return 0; }
+    state.papelesMails = [...(state.papelesMails || []), ...data];
+  } else {
+    const filas = lista.map(id => mailDe(id, mes, anio)).filter(Boolean);
+    if (!filas.length) return 0;
+    const { data, error } = await sb.from('papeles_mails').delete()
+      .in('id', filas.map(f => f.id)).select('id');
+    if (error) { toast('No se pudo sacar la marca: ' + mensajeError(error), 'err'); return 0; }
+    if (!data || !data.length) { toast('No se pudo sacar la marca: sin permiso', 'err'); return 0; }
+    const fuera = new Set(data.map(d => d.id));
+    state.papelesMails = (state.papelesMails || []).filter(m => !fuera.has(m.id));
+  }
+  renderPapeles();
+  if (!Array.isArray(ids)) toast(enviado ? 'Marcado como enviado' : 'Ya no figura enviado', 'ok');
+  return lista.length;
+};
+
+function ptSeleccionados() {
+  return papelesFiltrados().filter(p => _ptSel.has(p.id));
+}
+
+function renderPtSel() {
+  const bar = $('#pt-sel-bar');
+  if (!bar) return;
+  // Lo que se filtró o se dio de baja no puede quedar tildado fantasma.
+  const vivos = new Set((state.papeles || []).filter(p => (p.emails || '').includes('@')).map(p => p.id));
+  [..._ptSel].forEach(id => { if (!vivos.has(id)) _ptSel.delete(id); });
+
+  const sel = ptSeleccionados();
+  bar.style.display = sel.length ? 'flex' : 'none';
+  if (!sel.length) {
+    const t = $('#pt-chk-todos'); if (t) { t.checked = false; t.indeterminate = false; }
+    return;
+  }
+  const { mes, anio } = ptMesDestino();
+  const ya = sel.filter(p => mailDe(p.id, mes, anio)).length;
+  $('#pt-sel-txt').textContent =
+    `${sel.length} seleccionad${sel.length === 1 ? 'o' : 'os'} · ${MESES[mes - 1]} ${anio}`;
+  // Reenviar no está mal, pero tiene que ser a propósito y no por descuido.
+  $('#pt-sel-aviso').textContent = ya
+    ? `${ya} ya ${ya === 1 ? 'tiene' : 'tienen'} el mail de este mes` : '';
+
+  const enPag = [...document.querySelectorAll('.pt-chk')];
+  const t = $('#pt-chk-todos');
+  if (t && enPag.length) {
+    const n = enPag.filter(c => c.checked).length;
+    t.checked = n === enPag.length;
+    t.indeterminate = n > 0 && n < enPag.length;
+  }
+}
+
+window.ptMailsMasivo = async function() {
+  const sel = ptSeleccionados();
+  if (!sel.length) return;
+  const { mes, anio } = ptMesDestino();
+
+  // Sin ICC no hay monto, y un aporte sin monto no se manda.
+  const conMonto = sel.filter(p => montoActualizado(p, mes, anio) != null);
+  const sinIcc = sel.length - conMonto.length;
+  if (!conMonto.length) { toast('Falta el ICC: ninguno tiene monto calculable', 'warn'); return; }
+  const ya = conMonto.filter(p => mailDe(p.id, mes, anio)).length;
+
+  if (!await confirmAction(
+        `Se van a generar ${conMonto.length} mails de ${MESES[mes - 1]} ${anio}, uno por cliente.` +
+        (sinIcc ? ` ${sinIcc} ${sinIcc === 1 ? 'queda' : 'quedan'} afuera por falta de ICC.` : '') +
+        (ya ? ` OJO: ${ya} ya ${ya === 1 ? 'tenía' : 'tenían'} el mail de este mes y se ${ya === 1 ? 'volvería' : 'volverían'} a generar.` : '') +
+        ' Después los abrís y los mandás desde Outlook. ¿Seguir?')) return;
+
+  const btn = $('#pt-sel-enviar');
+  if (btn) { btn.disabled = true; btn.textContent = 'Generando…'; }
+  const hechos = [], fallados = [];
+
+  for (const p of conMonto) {
+    try {
+      const cuenta = (state.cuentas || []).find(c => c.id === p.cuenta_id);
+      const r = await armarEml(p, mes, anio, montoActualizado(p, mes, anio), cuenta);
+      bajarEml(r.eml, `Aporte-${MESES[mes - 1]}-${anio}-${nombreArchivo(p.propietario)}.eml`);
+      hechos.push(p.id);
+    } catch (e) {
+      fallados.push(p.propietario);
+    }
+    // Un respiro entre descargas: el navegador bloquea las que llegan
+    // todas juntas y se pierden sin avisar.
+    await new Promise(r => setTimeout(r, 350));
+  }
+
+  if (hechos.length) await ptMarcarMail(hechos, true);
+  _ptSel.clear();
+  renderPapeles();
+
+  if (btn) { btn.disabled = false; btn.textContent = '✉ Generar los mails'; }
+  toast(`Se generaron ${hechos.length} mails` +
+        (fallados.length ? ` · ${fallados.length} con problemas: ${fallados.slice(0, 2).join(', ')}` : ''),
+        fallados.length ? 'warn' : 'ok');
+};
+
 window.ptMail = async function(id) {
   const p = (state.papeles || []).find(x => x.id === id);
   if (!p) return;
@@ -13949,7 +14126,30 @@ window.ptMora = async function(id) {
 
 if ($('#pt-tabla')) {
   $('#pt-add').addEventListener('click', () => ptEditar(null));
-  ['#pt-mes', '#pt-anio', '#pt-estado', '#pt-cobro'].forEach(s => $(s).addEventListener('change', renderPapeles));
+  ['#pt-mes', '#pt-anio', '#pt-estado', '#pt-cobro', '#pt-mail-f']
+    .forEach(s => $(s)?.addEventListener('change', renderPapeles));
+
+  // Los tildes se escuchan desde la tabla, que se repinta entera en cada
+  // render: engancharlos fila por fila sería volver a engancharlos siempre.
+  $('#pt-tabla')?.addEventListener('change', e => {
+    const c = e.target.closest('.pt-chk');
+    if (!c) return;
+    if (c.checked) _ptSel.add(c.dataset.id); else _ptSel.delete(c.dataset.id);
+    renderPtSel();
+  });
+  $('#pt-chk-todos')?.addEventListener('change', e => {
+    document.querySelectorAll('.pt-chk').forEach(c => {
+      c.checked = e.target.checked;
+      if (c.checked) _ptSel.add(c.dataset.id); else _ptSel.delete(c.dataset.id);
+    });
+    renderPtSel();
+  });
+  $('#pt-sel-limpiar')?.addEventListener('click', () => {
+    _ptSel.clear();
+    document.querySelectorAll('.pt-chk').forEach(c => { c.checked = false; });
+    renderPtSel();
+  });
+  $('#pt-sel-enviar')?.addEventListener('click', () => ptMailsMasivo());
   $('#pt-buscar').addEventListener('input', renderPapeles);
   $('#pt-mora-todos')?.addEventListener('click', () => ptMoraTodos());
   $('#pt-mora-guardar')?.addEventListener('click', () => ptMoraGuardarDesde());
